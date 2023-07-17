@@ -13,6 +13,7 @@
     - 클라이언트: 데이터를 요청하여 제공받는 쪽
 
 ### 통신 흐름
+
 - 서버
     - 서버소켓 생성
     - IP, port 바인딩
@@ -23,7 +24,7 @@
     - 연결 후 read(), write()로 통신
 
 - cf) 하나의 서버에 여러 클라이언트가 접속한다면?
-    - 클라이언트 하나 당 1개의 ServerSocket이 생성됨
+    - 클라이언트 하나 당 한 개의 Socket(하나의 커넥션)이 생성됨
         
         ⇒ Thread를 사용하자!
         
@@ -40,83 +41,86 @@
 
 ## ServerSocket
 
-- 클라이언트 소켓의 연결 요청을 대기하고, 요청이 오면 클라이언트 소켓을 생성해 통신할 수 있게 함
-
-```java
-package java.net;
-
-class ServerSocket implements java.io.Closeable {
-	
-	...
-
-	/**
-	/* 넘겨받은 포트에 바인딩된 server socket 생성
-	/* port에 0을 넘기면 포트를 자동으로 할당해줌.
-	/*  (getLocalPort()를 통해 할당받은 포트 번호 확인 가능)
-	**/
-	public ServerSocket(int port) throws IOException {
-    this(port, 50, null);
-  }
-
-	...
-
-	/**
-	/* 소켓에 대한 connection을 listen하고 accept함.
-	/* connection이 생성될 때까지 block됨
-	/* 실제 통신을 담당할 Socket 인스턴스를 생성해서 리턴
-	**/
-	public Socket accept() throws IOException {
-    if (isClosed())
-        throw new SocketException("Socket is closed");
-    if (!isBound())
-        throw new SocketException("Socket is not bound yet");
-    Socket s = new Socket((SocketImpl) null);
-    implAccept(s);
-    return s;
-  }
-	
-	/**
-	/* (보통 빈) 소켓을 넘겨받아 client에 연결해줌
-	**/
-	protected final void implAccept(Socket s) throws IOException {
-    SocketImpl si = null;
-    try {
-        if (s.impl == null)
-          s.setImpl();
-        else {
-            s.impl.reset();
+- 클라이언트 소켓의 연결 요청을 기다리다가(block), 요청이 오면 클라이언트와 통신하기 위한 소켓(Socket 객체)를 생성하여 리턴
+    - 이때 새로 생성된 소켓은 ServerSocket과 다른 포트를 사용 (랜덤한 포트가 할당됨)
+    - ServerSocket이 쓰는 포트는 클라이언트 요청 listen을 위한 포트이므로
+    
+    ```java
+    package java.net;
+    
+    class ServerSocket implements java.io.Closeable {
+    	
+    	...
+    
+    	/**
+    	/* 넘겨받은 포트에 바인딩된 server socket 생성
+    	/* port에 0을 넘기면 포트를 자동으로 할당해줌.
+    	/*  (getLocalPort()를 통해 할당받은 포트 번호 확인 가능)
+    	**/
+    	public ServerSocket(int port) throws IOException {
+        this(port, 50, null);
+      }
+    
+    	...
+    
+    	/**
+    	/* 소켓에 대한 connection을 listen하고 accept함.
+    	/* connection이 생성될 때까지 block됨
+    	/* 실제 통신을 담당할 Socket 인스턴스를 생성해서 리턴
+    	**/
+    	public Socket accept() throws IOException {
+        if (isClosed())
+            throw new SocketException("Socket is closed");
+        if (!isBound())
+            throw new SocketException("Socket is not bound yet");
+        Socket s = new Socket((SocketImpl) null);
+        implAccept(s);
+        return s;
+      }
+    	
+    	/**
+    	/* (보통 빈) 소켓을 넘겨받아 client에 연결해줌
+    	**/
+    	protected final void implAccept(Socket s) throws IOException {
+        SocketImpl si = null;
+        try {
+            if (s.impl == null)
+              s.setImpl();
+            else {
+                s.impl.reset();
+            }
+            si = s.impl;
+            s.impl = null;
+            si.address = new InetAddress();
+            si.fd = new FileDescriptor();
+            getImpl().accept(si);
+            SocketCleanable.register(si.fd);   // raw fd has been set
+    
+            SecurityManager security = System.getSecurityManager();
+            if (security != null) {
+                security.checkAccept(si.getInetAddress().getHostAddress(),
+                                     si.getPort());
+            }
+        } catch (IOException e) {
+            if (si != null)
+                si.reset();
+            s.impl = si;
+            throw e;
+        } catch (SecurityException e) {
+            if (si != null)
+                si.reset();
+            s.impl = si;
+            throw e;
         }
-        si = s.impl;
-        s.impl = null;
-        si.address = new InetAddress();
-        si.fd = new FileDescriptor();
-        getImpl().accept(si);
-        SocketCleanable.register(si.fd);   // raw fd has been set
-
-        SecurityManager security = System.getSecurityManager();
-        if (security != null) {
-            security.checkAccept(si.getInetAddress().getHostAddress(),
-                                 si.getPort());
-        }
-    } catch (IOException e) {
-        if (si != null)
-            si.reset();
         s.impl = si;
-        throw e;
-    } catch (SecurityException e) {
-        if (si != null)
-            si.reset();
-        s.impl = si;
-        throw e;
+        s.postAccept();
+    	}
+    
+    	...
+    
     }
-    s.impl = si;
-    s.postAccept();
-	}
-
-	...
-
-}
-```
+    ```
+    
 
 ## Socket (client socket)
 
